@@ -63,6 +63,11 @@ const nextConfig: NextConfig = {
     ];
   },
   images: {
+    // Las fotos de producto tienen nombre único (timestamp) y nunca se
+    // reescriben: la versión optimizada puede guardarse 31 días en el CDN y en
+    // el navegador en vez de las 4 h por defecto. Menos esperas para el
+    // cliente y menos transformaciones gastadas del plan de Vercel.
+    minimumCacheTTL: 2678400,
     remotePatterns: [
       {
         protocol: "https",

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import Image from "next/image";
+import Image, { getImageProps } from "next/image";
 import { createClient } from "@supabase/supabase-js";
 import { ShoppingBag, Search, Heart, Menu, X, Star, Home, Sparkles, Smile, ArrowRight, Package, Truck, PlusCircle, LogOut, LogIn, Upload, Trash2, Minus, Plus, ChevronDown, Share2, Check, Pencil, Wrench, Droplets, Tag, ChefHat, Shirt, Laptop, Activity, PawPrint, LayoutGrid, EyeOff, Lock } from "lucide-react";
 import Link from "next/link";
@@ -85,6 +85,63 @@ const ADULT_CAT  = { id: "adultos", label: "Sex Shop", icon: Lock };
 const ADULT_PATH = "/sex-shop";
 const esDeAdultos = (p) => p?.category === ADULT_CAT.id;
 
+// ─── FOTOS OPTIMIZADAS ────────────────────────────────────────────────────────
+// Las fotos de producto en Supabase son los originales tal cual se subieron
+// (algunas de 3 MB). Solo la tarjeta del grid usaba <Image>; el carrusel, el
+// buscador, el carrito y la ficha descargaban el original completo para
+// dibujarlo a 44 o 130 px. foto() devuelve src/srcSet del optimizador de
+// Next (WebP al tamaño justo, con caché en el CDN) y sirve en un <img> normal,
+// así no se tocan los estilos ni los gestos táctiles de cada sitio.
+//   ancho = px CSS a los que se dibuja (Next añade la versión 2x)
+//   sizes = opcional, para imágenes que ocupan un % de la pantalla
+function foto(src, ancho, sizes) {
+  if (typeof src !== "string" || !src.startsWith("https://")) return { src };
+  try {
+    const { props } = getImageProps({ src, alt: "", width: ancho, height: ancho, sizes });
+    return { src: props.src, srcSet: props.srcSet, sizes: props.sizes };
+  } catch {
+    return { src };
+  }
+}
+
+// Reduce una foto antes de subirla: máx. 1600 px por lado y WebP (o JPEG si
+// el navegador no sabe codificar WebP). Una foto de celular de 4 MB queda en
+// ~200 KB sin diferencia visible. GIF se sube tal cual (perdería la animación)
+// y si algo falla se sube el original, como antes.
+const FOTO_MAX_LADO = 1600;
+async function comprimirFoto(file) {
+  if (file.type === "image/gif") return file;
+  try {
+    const bmp = await createImageBitmap(file);
+    const k = Math.min(1, FOTO_MAX_LADO / Math.max(bmp.width, bmp.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(bmp.width * k);
+    canvas.height = Math.round(bmp.height * k);
+    canvas.getContext("2d").drawImage(bmp, 0, 0, canvas.width, canvas.height);
+    bmp.close?.();
+    let blob = await new Promise(r => canvas.toBlob(r, "image/webp", 0.85));
+    if (!blob || blob.type !== "image/webp") blob = await new Promise(r => canvas.toBlob(r, "image/jpeg", 0.85));
+    if (!blob || blob.size >= file.size) return file;
+    const ext = blob.type === "image/webp" ? "webp" : "jpg";
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + "." + ext, { type: blob.type });
+  } catch {
+    return file;
+  }
+}
+
+// Sube una foto de producto (ya comprimida) y devuelve su URL pública.
+// cacheControl largo: cada archivo tiene nombre único y nunca se reescribe.
+async function subirFotoProducto(userId, original) {
+  const file = await comprimirFoto(original);
+  const ext = file.name.split(".").pop().toLowerCase();
+  const fileName = `${userId}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  const { error } = await supabase.storage
+    .from("product-images")
+    .upload(fileName, file, { cacheControl: "31536000", contentType: file.type });
+  if (error) throw new Error(`no se pudo subir la foto "${original.name}" (${error.message})`);
+  return supabase.storage.from("product-images").getPublicUrl(fileName).data.publicUrl;
+}
+
 const fmt = (n) =>
   new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(n);
 
@@ -133,12 +190,12 @@ function PublishModal({ user, onClose, onPublished, defaultCategory = "hogar" })
 
   const handleImages = (e) => {
     const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-    const MAX_SIZE      = 5 * 1024 * 1024; // 5 MB
+    const MAX_SIZE      = 15 * 1024 * 1024; // 15 MB (se comprime antes de subir)
     const valid = Array.from(e.target.files)
       .filter(f => ALLOWED_TYPES.includes(f.type) && f.size <= MAX_SIZE)
       .slice(0, 5);
     const rejected = Array.from(e.target.files).length - valid.length;
-    if (rejected > 0) setError(`${rejected} archivo(s) rechazado(s): solo JPG, PNG, WEBP o GIF de máximo 5 MB.`);
+    if (rejected > 0) setError(`${rejected} archivo(s) rechazado(s): solo JPG, PNG, WEBP o GIF de máximo 15 MB.`);
     setImages(valid);
     setPreviews(valid.map(f => URL.createObjectURL(f)));
   };
@@ -191,18 +248,9 @@ function PublishModal({ user, onClose, onPublished, defaultCategory = "hogar" })
       // 1. Subir imágenes a Supabase Storage
       const imageUrls = [];
       for (const file of images) {
-        const ext = file.name.split(".").pop();
-        const fileName = `${user.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-        const { error: uploadError } = await supabase.storage
-          .from("product-images")
-          .upload(fileName, file);
-        // Antes una foto que fallaba se saltaba en silencio y el producto se
-        // publicaba sin ella.
-        if (uploadError) throw new Error(`no se pudo subir la foto "${file.name}" (${uploadError.message})`);
-        const { data } = supabase.storage
-          .from("product-images")
-          .getPublicUrl(fileName);
-        imageUrls.push(data.publicUrl);
+        // Si una foto falla se lanza el error (antes se saltaba en silencio y
+        // el producto se publicaba sin ella).
+        imageUrls.push(await subirFotoProducto(user.id, file));
       }
 
       // 2. Determinar badge
@@ -450,7 +498,7 @@ function PublishModal({ user, onClose, onPublished, defaultCategory = "hogar" })
                   Haz clic para subir fotos
                 </span>
                 <span style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "11px", color: "#9B948E" }}>
-                  JPG, PNG hasta 5MB cada una
+                  JPG, PNG hasta 15MB cada una
                 </span>
                 <input type="file" accept="image/*" multiple onChange={handleImages} style={{ display: "none" }} />
               </label>
@@ -538,13 +586,13 @@ function EditModal({ product, user, onClose, onSaved }) {
 
   const handleNewImages = (e) => {
     const ALLOWED_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
-    const MAX_SIZE = 5 * 1024 * 1024;
+    const MAX_SIZE = 15 * 1024 * 1024; // se comprime antes de subir
     const slots = 5 - existingImgs.length;
     const valid = Array.from(e.target.files)
       .filter(f => ALLOWED_TYPES.includes(f.type) && f.size <= MAX_SIZE)
       .slice(0, slots);
     const rejected = Array.from(e.target.files).length - valid.length;
-    if (rejected > 0) setError(`${rejected} archivo(s) rechazado(s): solo JPG/PNG/WEBP/GIF de máx 5 MB. Máximo 5 fotos en total.`);
+    if (rejected > 0) setError(`${rejected} archivo(s) rechazado(s): solo JPG/PNG/WEBP/GIF de máx 15 MB. Máximo 5 fotos en total.`);
     setNewImages(valid);
     setNewPreviews(valid.map(f => URL.createObjectURL(f)));
   };
@@ -586,13 +634,7 @@ function EditModal({ product, user, onClose, onSaved }) {
       // Subir nuevas imágenes
       const uploadedUrls = [];
       for (const file of newImages) {
-        const ext = file.name.split(".").pop();
-        const fileName = `${user.id}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
-        const { error: uploadError } = await supabase.storage
-          .from("product-images").upload(fileName, file);
-        if (uploadError) throw new Error(`no se pudo subir la foto "${file.name}" (${uploadError.message})`);
-        const { data } = supabase.storage.from("product-images").getPublicUrl(fileName);
-        uploadedUrls.push(data.publicUrl);
+        uploadedUrls.push(await subirFotoProducto(user.id, file));
       }
 
       // Determinar badge
@@ -798,7 +840,7 @@ function EditModal({ product, user, onClose, onSaved }) {
                     <div key={url + i} style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
                       <div style={{ position: "relative", width: "80px", height: "80px", borderRadius: "10px", overflow: "hidden", border: i === 0 ? `2px solid ${CORAL}` : "1.5px solid #E0D8CC" }}>
                         {i === 0 && <span style={{ position: "absolute", top: "3px", left: "3px", zIndex: 2, background: CORAL, color: "#fff", fontSize: "9px", fontWeight: 800, borderRadius: "6px", padding: "1px 5px" }}>PORTADA</span>}
-                        <img src={url} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                        <img {...foto(url, 80)} alt="" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                         <button
                           onClick={() => removeExisting(i)}
                           style={{ position: "absolute", top: "4px", right: "4px", background: "rgba(0,0,0,0.6)", border: "none", borderRadius: "50%", width: "22px", height: "22px", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center" }}
@@ -826,7 +868,7 @@ function EditModal({ product, user, onClose, onSaved }) {
                   color: "#9B948E", transition: "border 0.15s",
                 }}>
                   <Upload size={16} />
-                  Subir fotos (JPG, PNG, WEBP, GIF — máx 5 MB c/u)
+                  Subir fotos (JPG, PNG, WEBP, GIF — máx 15 MB c/u)
                   <input type="file" accept="image/*" multiple onChange={handleNewImages} style={{ display: "none" }} />
                 </label>
                 {newPreviews.length > 0 && (
@@ -1158,7 +1200,7 @@ function Navbar({ cartCount, cartBounce, menuOpen, setMenuOpen, activeCategory, 
                   >
                     <div style={{ width: "44px", height: "44px", borderRadius: "10px", background: "#F5F0EA", flexShrink: 0, overflow: "hidden", display: "flex", alignItems: "center", justifyContent: "center" }}>
                       {p.images?.length > 0
-                        ? <img src={p.images[0]} alt={p.name} style={{ width: "100%", height: "100%", objectFit: "contain", padding: "4px", boxSizing: "border-box" }} />
+                        ? <img {...foto(p.images[0], 48)} alt={p.name} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain", padding: "4px", boxSizing: "border-box" }} />
                         : <span style={{ fontSize: "22px" }}>{p.emoji}</span>
                       }
                     </div>
@@ -1882,7 +1924,7 @@ function UncategorizedPanel({ onClose, onCategoryChanged }) {
                 {/* Miniatura */}
                 <div style={{ width: "52px", height: "52px", borderRadius: "10px", background: "#EEF2FF", overflow: "hidden", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
                   {p.images?.[0]
-                    ? <img src={p.images[0]} alt={p.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                    ? <img {...foto(p.images[0], 64)} alt={p.name} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                     : <span style={{ fontSize: "22px" }}>{p.emoji || "📦"}</span>
                   }
                 </div>
@@ -2299,7 +2341,7 @@ function ProductListRow({ product, onAddToCart, wishlisted, onWishlist, onSelect
       {/* Imagen */}
       <div style={{ width: "130px", height: "130px", flexShrink: 0, borderRadius: "12px", overflow: "hidden", background: "#F5F0EA", position: "relative" }}>
         {product.images?.length > 0 ? (
-          <img src={product.images[0]} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "contain", padding: "8px", boxSizing: "border-box", transition: "transform 0.3s ease", transform: hovered ? "scale(1.06)" : "scale(1)" }} />
+          <img {...foto(product.images[0], 130)} alt={product.name} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain", padding: "8px", boxSizing: "border-box", transition: "transform 0.3s ease", transform: hovered ? "scale(1.06)" : "scale(1)" }} />
         ) : (
           <span style={{ fontSize: "52px", display: "flex", alignItems: "center", justifyContent: "center", height: "100%" }}>{product.emoji}</span>
         )}
@@ -2768,7 +2810,7 @@ function CarouselCard({ product, onSelect, cardWidth }) {
           fontSize: "80px", position: "relative", overflow: "hidden",
         }}>
           {imgs
-            ? <img src={imgs[0]} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} loading="lazy" decoding="async" />
+            ? <img {...foto(imgs[0], cardWidth || 260)} alt={product.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} loading="lazy" decoding="async" />
             : <span>{product.emoji || "📦"}</span>
           }
           {product.badge && (
@@ -3005,7 +3047,7 @@ function CartItem({ item, onRemove, onUpdateQty }) {
         display: "flex", alignItems: "center", justifyContent: "center", fontSize: "28px",
       }}>
         {item.images?.length > 0
-          ? <img src={item.images[0]} alt={item.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+          ? <img {...foto(item.images[0], 80)} alt={item.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
           : <span>{item.emoji}</span>
         }
       </div>
@@ -4393,12 +4435,12 @@ function ProductModal({ product, wishlisted, onWishlist, onAddToCart, onClose, u
                   }}>
                     {imgs.map((src, i) => (
                       <div key={i} style={{ width: `${100 / imgs.length}%`, height: "100%", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
-                        <img src={src} alt={product.name} draggable={false} onLoad={() => setImgLoaded(true)} style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />
+                        <img {...foto(src, 828, "(max-width: 767px) 100vw, 560px")} alt={product.name} draggable={false} onLoad={() => setImgLoaded(true)} style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }} />
                       </div>
                     ))}
                   </div>
                 ) : (
-                  <img src={imgs[selectedImg]} alt={product.name} onLoad={() => setImgLoaded(true)} style={{ width: "100%", height: "100%", objectFit: "contain", pointerEvents: "none" }} />
+                  <img {...foto(imgs[selectedImg], 828, "(max-width: 767px) 100vw, 560px")} alt={product.name} onLoad={() => setImgLoaded(true)} style={{ width: "100%", height: "100%", objectFit: "contain", pointerEvents: "none" }} />
                 )}
                 {!imgLoaded && (
                   <div className="skeleton" style={{ position: "absolute", inset: 0, borderRadius: "16px", zIndex: 2 }} />
@@ -4477,7 +4519,7 @@ function ProductModal({ product, wishlisted, onWishlist, onAddToCart, onClose, u
                       background: "none", flexShrink: 0, transition: "border 0.15s",
                     }}
                   >
-                    <img src={src} alt={`foto-${i + 1}`} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                    <img {...foto(src, 64)} alt={`foto-${i + 1}`} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                   </button>
                 ))}
               </div>
@@ -4904,7 +4946,7 @@ function ProductModal({ product, wishlisted, onWishlist, onAddToCart, onClose, u
                       if (el) el.style.transform = fsScale > 1 ? `scale(${fsScale}) translate(${fsOffset.x}px, ${fsOffset.y}px)` : "none";
                     }
                   }}
-                  src={src}
+                  {...foto(src, 1200, "100vw")}
                   alt={product.name}
                   draggable={false}
                   style={{
@@ -6605,7 +6647,7 @@ export default function App({ zona = "tienda" }) {
                       >
                         <div style={{ height: "90px", background: "#F5F0EA", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
                           {p.images?.length > 0
-                            ? <img src={p.images[0]} alt={p.name} style={{ width: "100%", height: "100%", objectFit: "contain", padding: "6px", boxSizing: "border-box" }} />
+                            ? <img {...foto(p.images[0], 160)} alt={p.name} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "contain", padding: "6px", boxSizing: "border-box" }} />
                             : <span style={{ fontSize: "36px" }}>{p.emoji}</span>
                           }
                         </div>
@@ -6755,7 +6797,7 @@ export default function App({ zona = "tienda" }) {
                     >
                       <div style={{ width: "48px", height: "48px", borderRadius: "10px", background: p.color || "#F5F0EA", overflow: "hidden", flexShrink: 0, display: "flex", alignItems: "center", justifyContent: "center", fontSize: "24px" }}>
                         {p.images?.[0] ? (
-                          <img src={p.images[0]} alt={p.name} style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+                          <img {...foto(p.images[0], 64)} alt={p.name} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
                         ) : p.emoji}
                       </div>
                       <div style={{ flex: 1, minWidth: 0 }}>
@@ -6896,7 +6938,7 @@ export default function App({ zona = "tienda" }) {
             }}
           >
             {flyCart.src
-              ? <img src={flyCart.src} alt="" style={{ width: "100%", height: "100%", objectFit: "contain", padding: "6px", boxSizing: "border-box" }} />
+              ? <img {...foto(flyCart.src, 80)} alt="" style={{ width: "100%", height: "100%", objectFit: "contain", padding: "6px", boxSizing: "border-box" }} />
               : <span style={{ fontSize: "28px" }}>{flyCart.emoji}</span>
             }
           </div>
