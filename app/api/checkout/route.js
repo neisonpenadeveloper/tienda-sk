@@ -78,6 +78,31 @@ async function identificar(request) {
   return { id: data.user.id, email: data.user.email ?? "" };
 }
 
+/**
+ * Valida y recorta los datos de entrega que manda el formulario.
+ * Devuelve null si falta algo obligatorio.
+ */
+function limpiarEntrega(d) {
+  if (!d || typeof d !== "object") return null;
+  const txt = (v, max) => String(v ?? "").replace(/[<>]/g, "").trim().slice(0, max);
+  const entrega = {
+    nombre:       txt(d.nombre, 80),
+    telefono:     txt(d.telefono, 20),
+    correo:       txt(d.correo, 120),
+    direccion:    txt(d.direccion, 200),
+    referencia:   txt(d.referencia, 200),
+    ciudad:       txt(d.ciudad, 80),
+    departamento: txt(d.departamento, 80),
+    adicional:    txt(d.adicional, 200),
+    notas:        txt(d.notas, 500),
+  };
+  if (entrega.nombre.length < 2) return null;
+  if (!/^[\d\s+\-()]{7,20}$/.test(entrega.telefono)) return null;
+  if (entrega.direccion.length < 5 || !entrega.ciudad || !entrega.departamento) return null;
+  if (entrega.correo && !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(entrega.correo)) return null;
+  return entrega;
+}
+
 export async function POST(request) {
   const ip =
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
@@ -99,6 +124,15 @@ export async function POST(request) {
   }
 
   const { cart, couponCode } = body;
+
+  // ── Datos de entrega: sin ellos no sabríamos a dónde enviar lo pagado ─────
+  const shipping = limpiarEntrega(body.delivery);
+  if (!shipping) {
+    return NextResponse.json(
+      { error: "Faltan los datos de entrega (nombre, teléfono y dirección). Recarga la página e inténtalo de nuevo." },
+      { status: 400 }
+    );
+  }
 
   if (!Array.isArray(cart) || cart.length === 0) {
     return NextResponse.json({ error: "Carrito vacío" }, { status: 400 });
@@ -241,8 +275,9 @@ export async function POST(request) {
   const pedido = {
     reference,
     user_id: comprador.id,
-    user_email: comprador.email,
+    user_email: comprador.email || shipping.correo,
     items: detalle,
+    shipping,
     total_amount: amountInCents,
     status: "pending",
   };
@@ -276,7 +311,24 @@ export async function POST(request) {
     "redirect-url": `${appUrl}/checkout/result`,
   });
 
-  if (comprador.email) params.set("customer-email", comprador.email);
+  // Datos del pagador y de envío para Wompi (docs: Widget & Checkout Web).
+  // No forman parte de la firma de integridad. Antes el correo iba como
+  // "customer-email", un nombre que Wompi no reconoce.
+  const correo = comprador.email || shipping.correo;
+  if (correo) params.set("customer-data:email", correo);
+  params.set("customer-data:full-name", shipping.nombre);
+  const celular = shipping.telefono.replace(/\D/g, "").slice(-10);
+  if (celular.length === 10) {
+    params.set("customer-data:phone-number", celular);
+    params.set("customer-data:phone-number-prefix", "+57");
+    params.set("shipping-address:address-line-1", shipping.direccion);
+    if (shipping.referencia) params.set("shipping-address:address-line-2", shipping.referencia);
+    params.set("shipping-address:country", "CO");
+    params.set("shipping-address:city", shipping.ciudad);
+    params.set("shipping-address:region", shipping.departamento);
+    params.set("shipping-address:phone-number", celular);
+    params.set("shipping-address:name", shipping.nombre);
+  }
 
   return NextResponse.json({
     checkoutUrl: `https://checkout.wompi.co/p/?${params.toString()}`,

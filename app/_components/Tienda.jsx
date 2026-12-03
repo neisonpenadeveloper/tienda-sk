@@ -3133,6 +3133,7 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
   const [appliedCoupon, setAppliedCoupon]     = useState(null); // { code, pct }
   const [showPaymentModal, setShowPaymentModal]   = useState(false);
   const [showDeliveryForm, setShowDeliveryForm]   = useState(false);
+  const [metodoPago, setMetodoPago]               = useState("entrega"); // "entrega" | "online"
   const [deliveryStep, setDeliveryStep]           = useState(1);
   const [showOrderSuccess, setShowOrderSuccess]   = useState(false);
   const [confetti, setConfetti]                   = useState(false);
@@ -3159,15 +3160,10 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
 
   useEffect(() => {
     if (!quickBuyProduct) return;
+    // Los dos métodos piden primero los datos de entrega.
+    setMetodoPago(quickBuyProduct.metodoPago === "online" && WOMPI_LISTO ? "online" : "entrega");
     setShowPaymentModal(true);
-    if (quickBuyProduct.metodoPago === "online" && WOMPI_LISTO) {
-      // Compra directa en línea: se muestra "Procesando…" y se va a Wompi.
-      setShowDeliveryForm(false);
-      handleCheckout();
-    } else {
-      setShowDeliveryForm(true);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    setShowDeliveryForm(true);
   }, [quickBuyProduct]);
 
   // Cerrar el selector de pago: en compra directa no hay carrito al que volver.
@@ -3226,13 +3222,14 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
     setCouponError("");
   };
 
-  const handleCheckout = async () => {
+  const handleCheckout = async (entrega) => {
     setCheckoutError("");
     setCheckoutLoading(true);
     try {
       const items = quickBuyProduct
         ? [{ id: quickBuyProduct.id, quantity: 1 }]
         : cart.map(item => ({ id: item.id, quantity: item.quantity }));
+      const lineas = quickBuyProduct ? [{ ...quickBuyProduct, quantity: 1 }] : cart;
 
       // La identidad ya no se manda en el cuerpo: va el token de sesión y el
       // servidor lo verifica. Antes cualquiera podía crear pedidos poniendo el
@@ -3253,6 +3250,8 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
           // calcula el servidor tras comprobarlo. Así el total que cobra la
           // pasarela es de verdad el que ve el cliente.
           couponCode: appliedCoupon?.code ?? null,
+          // Datos de entrega: se guardan con el pedido para poder despacharlo.
+          delivery: entrega,
         }),
       });
       const data = await res.json();
@@ -3260,6 +3259,20 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
         setCheckoutError(data.error ?? "Error al crear el pago");
         return;
       }
+      // La página de resultado lo usa para que el cliente nos mande el pedido
+      // por WhatsApp al confirmarse el pago, y para vaciar el carrito.
+      try {
+        sessionStorage.setItem("sk_pedido_online", JSON.stringify({
+          reference: data.reference,
+          deCarrito: !quickBuyProduct,
+          total: data.total,
+          discount: data.discount,
+          coupon: appliedCoupon?.code ?? null,
+          adultos: lineas.some(esDeAdultos),
+          items: lineas.map(l => ({ name: l.name, quantity: l.quantity, price: l.price })),
+          delivery: entrega,
+        }));
+      } catch {}
       window.location.href = data.checkoutUrl;
     } catch {
       setCheckoutError("Error de conexión. Intenta de nuevo.");
@@ -3322,7 +3335,7 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
     return `https://wa.me/573225306651?text=${encodeURIComponent(msg)}`;
   };
 
-  const handleDeliverySubmit = () => {
+  const validarEntrega = () => {
     const errors = {};
     if (!deliveryForm.nombre.trim() || deliveryForm.nombre.trim().length < 2)      errors.nombre    = "Ingresa el nombre completo (mínimo 2 caracteres)";
     if (!deliveryForm.telefono.trim() || !isPhone(deliveryForm.telefono))          errors.telefono  = "Número no válido (7 a 15 dígitos)";
@@ -3330,8 +3343,23 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
     if (!deliveryForm.direccion.trim() || deliveryForm.direccion.trim().length < 5) errors.direccion = "Ingresa una dirección válida (mínimo 5 caracteres)";
     if (!deliveryForm.ciudad.trim())                                                errors.ciudad    = "Ciudad requerida";
     if (!deliveryForm.departamento.trim())                                          errors.departamento = "Departamento requerido";
-    if (Object.keys(errors).length > 0) { setDeliveryErrors(errors); return; }
-    setDeliveryErrors({});
+    setDeliveryErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      // Los errores de contacto están en el paso 1 y los de dirección en el 2.
+      setDeliveryStep(errors.nombre || errors.telefono || errors.correo ? 1 : 2);
+      return false;
+    }
+    return true;
+  };
+
+  // Pago en línea: con los datos de entrega ya validados se va a Wompi.
+  const handlePagarEnLinea = () => {
+    if (!validarEntrega()) return;
+    handleCheckout({ ...deliveryForm });
+  };
+
+  const handleDeliverySubmit = () => {
+    if (!validarEntrega()) return;
     if (navigator.vibrate) navigator.vibrate([50, 30, 50]);
     window.open(buildDeliveryWhatsAppUrl(), "_blank");
     setShowDeliveryForm(false);
@@ -3601,20 +3629,19 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
               <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "13px", color: "#9B948E", margin: "0 0 24px" }}>Elige tu método de pago preferido</p>
               {WOMPI_LISTO && (
                 <button
-                  onClick={handleCheckout}
-                  disabled={checkoutLoading}
-                  style={{ width: "100%", padding: "15px 16px", marginBottom: "10px", background: checkoutLoading ? "#94A3B8" : CORAL, color: "#fff", border: "none", borderRadius: "14px", fontFamily: "var(--font-roboto), sans-serif", cursor: checkoutLoading ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", boxShadow: checkoutLoading ? "none" : "0 6px 18px rgba(37,99,235,0.28)", transition: "background 0.2s" }}
+                  onClick={() => { setMetodoPago("online"); setCheckoutError(""); setShowDeliveryForm(true); }}
+                  style={{ width: "100%", padding: "15px 16px", marginBottom: "10px", background: CORAL, color: "#fff", border: "none", borderRadius: "14px", fontFamily: "var(--font-roboto), sans-serif", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", boxShadow: "0 6px 18px rgba(37,99,235,0.28)" }}
                 >
-                  <span style={{ fontSize: "20px", lineHeight: 1 }}>{checkoutLoading ? "⏳" : "💳"}</span>
+                  <span style={{ fontSize: "20px", lineHeight: 1 }}>💳</span>
                   <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.25 }}>
-                    <span style={{ fontSize: "15px", fontWeight: 800 }}>{checkoutLoading ? "Abriendo pago seguro…" : "Pagar en línea"}</span>
+                    <span style={{ fontSize: "15px", fontWeight: 800 }}>Pagar en línea</span>
                     <span style={{ fontSize: "11px", fontWeight: 500, opacity: 0.9 }}>Tarjeta · PSE · Nequi — pago seguro con Wompi</span>
                   </span>
                 </button>
               )}
-              {!(quickBuyProduct?.metodoPago === "online" && WOMPI_LISTO && !checkoutError) && (
+              {(
                 <button
-                  onClick={() => setShowDeliveryForm(true)}
+                  onClick={() => { setMetodoPago("entrega"); setShowDeliveryForm(true); }}
                   style={{ width: "100%", padding: "13px 16px", marginBottom: "16px", background: WOMPI_LISTO ? "#fff" : CORAL, color: WOMPI_LISTO ? "#1A1A1A" : "#fff", border: WOMPI_LISTO ? "1.5px solid #CBD5E1" : "none", borderRadius: "14px", fontFamily: "var(--font-roboto), sans-serif", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "10px" }}
                 >
                   <span style={{ fontSize: "18px", lineHeight: 1 }}>🛵</span>
@@ -3687,7 +3714,7 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
                 </button>
                 <div>
                   <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "15px", fontWeight: 800, color: "#1A1A1A", margin: 0 }}>Datos de entrega</p>
-                  <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "11px", color: "#059669", margin: 0, fontWeight: 600 }}>🛵 Pago contra entrega</p>
+                  <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "11px", color: metodoPago === "online" ? CORAL : "#059669", margin: 0, fontWeight: 600 }}>{metodoPago === "online" ? "💳 Pago en línea" : "🛵 Pago contra entrega"}</p>
                 </div>
               </div>
               {/* Step indicator */}
@@ -3839,6 +3866,14 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
                 >
                   Siguiente →
                 </button>
+              ) : metodoPago === "online" ? (
+                <button
+                  onClick={handlePagarEnLinea}
+                  disabled={checkoutLoading}
+                  style={{ width: "100%", padding: "15px", background: checkoutLoading ? "#94A3B8" : CORAL, color: "#fff", border: "none", borderRadius: "28px", fontFamily: "var(--font-roboto), sans-serif", fontSize: "15px", fontWeight: 700, cursor: checkoutLoading ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", boxShadow: checkoutLoading ? "none" : "0 6px 20px rgba(37,99,235,0.3)" }}
+                >
+                  {checkoutLoading ? "⏳ Abriendo pago seguro…" : "💳 Ir a pagar en línea"}
+                </button>
               ) : (
                 <button
                   onClick={handleDeliverySubmit}
@@ -3847,8 +3882,11 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
                   🛵 Confirmar pedido por WhatsApp
                 </button>
               )}
+              {deliveryStep === 3 && metodoPago === "online" && checkoutError && (
+                <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "12.5px", color: "#DC2626", textAlign: "center", margin: "8px 0 0" }}>{checkoutError}</p>
+              )}
               <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "11px", color: "#94A3B8", textAlign: "center", margin: "8px 0 0" }}>
-                {deliveryStep < 3 ? `Paso ${deliveryStep} de 3` : "Te enviaremos a WhatsApp para confirmar"}
+                {deliveryStep < 3 ? `Paso ${deliveryStep} de 3` : metodoPago === "online" ? "Pagas con tarjeta, PSE o Nequi en Wompi" : "Te enviaremos a WhatsApp para confirmar"}
               </p>
             </div>
           </div>
@@ -5228,9 +5266,16 @@ function OrderHistory({ onClose }) {
                     <p style={{ fontFamily: F_UI, fontSize: "12px", color: "#6B6560", margin: 0 }}>
                       {items.map(i => `${i.quantity ?? 1}× ${i.name}`).join(" · ").slice(0, 80) || "Sin detalle"}
                     </p>
-                    {o.user_email && <p style={{ fontFamily: F_UI, fontSize: "11px", color: "#9B948E", margin: "2px 0 0" }}>{o.user_email}</p>}
+                    {o.shipping ? (
+                      <div style={{ fontFamily: F_UI, fontSize: "11.5px", color: "#475569", margin: "6px 0 0", lineHeight: 1.5, background: "#F8FAFC", borderRadius: "8px", padding: "6px 10px" }}>
+                        <div>👤 <strong>{o.shipping.nombre}</strong> · <a href={`https://wa.me/57${String(o.shipping.telefono).replace(/\D/g, "").slice(-10)}`} target="_blank" rel="noopener noreferrer" style={{ color: "#16A34A", fontWeight: 600 }}>{o.shipping.telefono}</a>{o.shipping.correo ? ` · ${o.shipping.correo}` : ""}</div>
+                        <div>📍 {o.shipping.direccion}{o.shipping.referencia ? ` (${o.shipping.referencia})` : ""} — {o.shipping.ciudad}, {o.shipping.departamento}</div>
+                        {(o.shipping.adicional || o.shipping.notas) && <div>📝 {[o.shipping.adicional, o.shipping.notas].filter(Boolean).join(" · ")}</div>}
+                      </div>
+                    ) : o.user_email && <p style={{ fontFamily: F_UI, fontSize: "11px", color: "#9B948E", margin: "2px 0 0" }}>{o.user_email}</p>}
                   </div>
-                  <span style={{ fontFamily: F_UI, fontSize: "14px", fontWeight: 800, color: "#1A1A1A", flexShrink: 0 }}>{fmt2(o.total_amount ?? 0)}</span>
+                  {/* total_amount se guarda en centavos (lo que cobra Wompi). */}
+                  <span style={{ fontFamily: F_UI, fontSize: "14px", fontWeight: 800, color: "#1A1A1A", flexShrink: 0 }}>{fmt2((o.total_amount ?? 0) / 100)}</span>
                 </div>
               </div>
             );

@@ -61,6 +61,9 @@ comment on function public.es_admin() is
 alter table public.orders add column if not exists coupon_code text;
 alter table public.orders add column if not exists discount_amount integer default 0;
 
+-- Datos de entrega del pago en línea (nombre, teléfono, dirección…), ver /api/checkout.
+alter table public.orders add column if not exists shipping jsonb;
+
 alter table public.orders enable row level security;
 
 -- Fuera cualquier política antigua de esta tabla, se llame como se llame.

@@ -39,6 +39,7 @@ function ResultContent() {
   const id = searchParams.get("id");
   const [status, setStatus] = useState("loading");
   const [info, setInfo] = useState({ reference: "", amount: 0 });
+  const [pedido, setPedido] = useState(null);
 
   useEffect(() => {
     if (!id) { setStatus("error"); return; }
@@ -47,6 +48,16 @@ function ResultContent() {
       .then(r => r.json())
       .then(data => {
         setInfo({ reference: data.reference ?? "", amount: data.amountInCents ?? 0 });
+        if (data.status === "APPROVED") {
+          // El pedido que guardó la tienda antes de ir a Wompi (mismo navegador).
+          try {
+            const guardado = JSON.parse(sessionStorage.getItem("sk_pedido_online") || "null");
+            if (guardado?.reference === data.reference) {
+              setPedido(guardado);
+              if (guardado.deCarrito) localStorage.removeItem("sk_cart");
+            }
+          } catch {}
+        }
         if (data.status === "APPROVED")      setStatus("approved");
         else if (data.status === "DECLINED") setStatus("declined");
         else                                 setStatus("error");
@@ -64,13 +75,31 @@ function ResultContent() {
         </div>
         <h1 style={title}>¡Pago exitoso!</h1>
         <p style={subtitle}>
-          Tu pedido ha sido confirmado. Recibirás un correo con todos los detalles de tu compra.
+          Recibimos tu pago. Envíanos tu pedido por WhatsApp para coordinar la entrega.
         </p>
         <div style={infoBox}>
           <Row label="Referencia" value={info.reference} />
           <Row label="Total pagado" value={fmtCOP(info.amount)} />
+          {pedido?.delivery && <Row label="Entrega" value={`${pedido.delivery.ciudad}, ${pedido.delivery.departamento}`} />}
         </div>
-        <HomeButton label="Seguir comprando" />
+        <a
+          href={mensajeWhatsApp(info, pedido)}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={() => { try { sessionStorage.removeItem("sk_pedido_online"); } catch {} }}
+          style={{
+            display: "inline-block", marginBottom: 14,
+            background: "#16A34A", color: "#fff",
+            padding: "14px 30px", borderRadius: 28,
+            fontWeight: 700, fontSize: 15,
+            fontFamily: "var(--font-dm-sans), sans-serif",
+            textDecoration: "none",
+            boxShadow: "0 8px 24px rgba(22,163,74,0.30)",
+          }}
+        >
+          📲 Enviar mi pedido por WhatsApp
+        </a>
+        <HomeButton label="Seguir comprando" secundario />
       </div>
     );
   }
@@ -111,18 +140,49 @@ function Row({ label, value }) {
   );
 }
 
-function HomeButton({ label }) {
+const WHATSAPP_TIENDA = "573225306651";
+const SEP = "━━━━━━━━━━━━━━━━━━";
+const pesos = n => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(n);
+
+/** Mensaje de WhatsApp con el pedido pagado y sus datos de entrega. */
+function mensajeWhatsApp(info, pedido) {
+  let msg = `¡Hola! Acabo de *pagar en línea* un pedido en *Tienda S&K* 🛒\n\n`;
+  msg += `🧾 *Referencia:* ${info.reference}\n`;
+  msg += `💳 *Pagado con Wompi:* ${fmtCOP(info.amount)}\n`;
+  if (pedido) {
+    const lineas = pedido.items.map(i => `  • ${i.quantity}x ${i.name} — ${pesos(i.price * i.quantity)}`).join("\n");
+    msg += `\n${SEP}\n🛒 *PRODUCTOS*\n${SEP}\n${lineas}\n`;
+    if (pedido.coupon) msg += `\n🏷 Cupón: *${pedido.coupon}*`;
+    if (pedido.adultos) msg += `\n📦 *Empaque discreto, por favor*`;
+    const d = pedido.delivery;
+    if (d) {
+      msg += `\n\n${SEP}\n📋 *DATOS DE ENTREGA*\n${SEP}\n\n`;
+      msg += `👤 *Nombre:* ${d.nombre}\n📱 *Teléfono:* ${d.telefono}\n`;
+      if (d.correo) msg += `📧 *Correo:* ${d.correo}\n`;
+      msg += `\n📍 *Dirección:* ${d.direccion}\n`;
+      if (d.referencia) msg += `🏠 *Referencia:* ${d.referencia}\n`;
+      msg += `🌇 *Ciudad:* ${d.ciudad}\n📌 *Departamento:* ${d.departamento}\n`;
+      if (d.adicional) msg += `💬 *Info adicional:* ${d.adicional}\n`;
+      if (d.notas) msg += `\n📝 *Notas del pedido:* ${d.notas}\n`;
+    }
+  }
+  return `https://wa.me/${WHATSAPP_TIENDA}?text=${encodeURIComponent(msg)}`;
+}
+
+function HomeButton({ label, secundario }) {
   return (
     <Link
       href="/"
       style={{
         display: "inline-block",
-        background: CORAL, color: "#fff",
-        padding: "14px 36px", borderRadius: 28,
+        background: secundario ? "transparent" : CORAL,
+        color: secundario ? "#475569" : "#fff",
+        border: secundario ? "1.5px solid #CBD5E1" : "none",
+        padding: "13px 36px", borderRadius: 28,
         fontWeight: 700, fontSize: 15,
         fontFamily: "var(--font-dm-sans), sans-serif",
         textDecoration: "none",
-        boxShadow: "0 8px 24px rgba(232,64,42,0.30)",
+        boxShadow: secundario ? "none" : "0 8px 24px rgba(37,99,235,0.30)",
       }}
     >
       {label}
