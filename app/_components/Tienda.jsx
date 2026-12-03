@@ -3158,11 +3158,24 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
   }, []);
 
   useEffect(() => {
-    if (quickBuyProduct) {
-      setShowPaymentModal(true);
+    if (!quickBuyProduct) return;
+    setShowPaymentModal(true);
+    if (quickBuyProduct.metodoPago === "online" && WOMPI_LISTO) {
+      // Compra directa en línea: se muestra "Procesando…" y se va a Wompi.
+      setShowDeliveryForm(false);
+      handleCheckout();
+    } else {
       setShowDeliveryForm(true);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [quickBuyProduct]);
+
+  // Cerrar el selector de pago: en compra directa no hay carrito al que volver.
+  const cerrarSelectorPago = () => {
+    setShowPaymentModal(false);
+    setCheckoutError("");
+    if (quickBuyProduct) { onClearQuickBuy?.(); onClose(); }
+  };
 
   const DELIVERY_DEFAULT = { nombre: "", telefono: "", correo: "", notas: "", direccion: "", referencia: "", ciudad: "Medellín", departamento: "Antioquia", adicional: "" };
   const [deliveryForm, setDeliveryForm] = useState(() => {
@@ -3586,32 +3599,38 @@ function CartDrawer({ cart, onClose, onRemove, onUpdateQty, onClearCart, user, c
               <div style={{ fontSize: "44px", marginBottom: "12px" }}>🛒</div>
               <h3 style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "18px", fontWeight: 800, color: "#1A1A1A", margin: "0 0 6px" }}>¿Cómo quieres pagar?</h3>
               <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "13px", color: "#9B948E", margin: "0 0 24px" }}>Elige tu método de pago preferido</p>
-              <button
-                onClick={() => setShowDeliveryForm(true)}
-                style={{ width: "100%", padding: "16px", marginBottom: "12px", background: "linear-gradient(135deg,#059669,#10b981)", color: "#fff", border: "none", borderRadius: "16px", fontFamily: "var(--font-roboto), sans-serif", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "3px", boxShadow: "0 6px 20px rgba(16,185,129,0.35)" }}
-              >
-                <span style={{ fontSize: "15px", fontWeight: 700, display: "flex", alignItems: "center", gap: "7px" }}>🛵 Pagar al recibir</span>
-                <span style={{ fontSize: "11px", fontWeight: 500, opacity: 0.85 }}>Pagas cuando llegue a tu puerta · Todo Colombia</span>
-              </button>
-              {WOMPI_LISTO ? (
+              {WOMPI_LISTO && (
                 <button
                   onClick={handleCheckout}
                   disabled={checkoutLoading}
-                  style={{ width: "100%", padding: "16px", marginBottom: "16px", background: checkoutLoading ? "#94A3B8" : "linear-gradient(135deg,#2563EB,#1D4ED8)", color: "#fff", border: "none", borderRadius: "16px", fontFamily: "var(--font-roboto), sans-serif", cursor: checkoutLoading ? "not-allowed" : "pointer", display: "flex", flexDirection: "column", alignItems: "center", gap: "3px", boxShadow: checkoutLoading ? "none" : "0 6px 20px rgba(37,99,235,0.35)", transition: "all 0.2s" }}
+                  style={{ width: "100%", padding: "15px 16px", marginBottom: "10px", background: checkoutLoading ? "#94A3B8" : CORAL, color: "#fff", border: "none", borderRadius: "14px", fontFamily: "var(--font-roboto), sans-serif", cursor: checkoutLoading ? "not-allowed" : "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "10px", boxShadow: checkoutLoading ? "none" : "0 6px 18px rgba(37,99,235,0.28)", transition: "background 0.2s" }}
                 >
-                  <span style={{ fontSize: "15px", fontWeight: 700, display: "flex", alignItems: "center", gap: "7px" }}>
-                    {checkoutLoading ? "⏳ Procesando…" : "💳 Pagar ahora mismo"}
+                  <span style={{ fontSize: "20px", lineHeight: 1 }}>{checkoutLoading ? "⏳" : "💳"}</span>
+                  <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.25 }}>
+                    <span style={{ fontSize: "15px", fontWeight: 800 }}>{checkoutLoading ? "Abriendo pago seguro…" : "Pagar en línea"}</span>
+                    <span style={{ fontSize: "11px", fontWeight: 500, opacity: 0.9 }}>Tarjeta · PSE · Nequi — pago seguro con Wompi</span>
                   </span>
-                  <span style={{ fontSize: "11px", fontWeight: 500, opacity: 0.85 }}>Tarjeta / PSE / Nequi · Pago seguro</span>
                 </button>
-              ) : (
-                <div style={{ width: "100%", padding: "14px 16px", marginBottom: "16px", background: "#F8FAFC", border: "1.5px dashed #CBD5E1", borderRadius: "16px", boxSizing: "border-box" }}>
-                  <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "14px", fontWeight: 700, color: "#94A3B8", margin: "0 0 3px", display: "flex", alignItems: "center", justifyContent: "center", gap: "7px" }}>💳 Pagar ahora mismo</p>
-                  <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "11px", color: "#94A3B8", margin: 0 }}>Tarjeta / PSE · Próximamente disponible</p>
-                </div>
               )}
-              <button onClick={() => setShowPaymentModal(false)} style={{ width: "100%", padding: "13px", background: "transparent", color: "#9B948E", border: "1.5px solid #E8E3DE", borderRadius: "28px", fontSize: "14px", fontWeight: 600, fontFamily: "var(--font-roboto), sans-serif", cursor: "pointer" }}>
-                Volver al carrito
+              {!(quickBuyProduct?.metodoPago === "online" && WOMPI_LISTO && !checkoutError) && (
+                <button
+                  onClick={() => setShowDeliveryForm(true)}
+                  style={{ width: "100%", padding: "13px 16px", marginBottom: "16px", background: WOMPI_LISTO ? "#fff" : CORAL, color: WOMPI_LISTO ? "#1A1A1A" : "#fff", border: WOMPI_LISTO ? "1.5px solid #CBD5E1" : "none", borderRadius: "14px", fontFamily: "var(--font-roboto), sans-serif", cursor: "pointer", display: "flex", alignItems: "center", justifyContent: "center", gap: "10px" }}
+                >
+                  <span style={{ fontSize: "18px", lineHeight: 1 }}>🛵</span>
+                  <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.25 }}>
+                    <span style={{ fontSize: "14.5px", fontWeight: 700 }}>Pagar contra entrega</span>
+                    <span style={{ fontSize: "11px", fontWeight: 400, color: WOMPI_LISTO ? "#64748B" : "rgba(255,255,255,0.9)" }}>Pagas cuando llegue a tu puerta · Todo Colombia</span>
+                  </span>
+                </button>
+              )}
+              {checkoutError && (
+                <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "12.5px", color: "#DC2626", margin: "-4px 0 14px" }}>
+                  {checkoutError}
+                </p>
+              )}
+              <button onClick={cerrarSelectorPago} style={{ width: "100%", padding: "13px", background: "transparent", color: "#9B948E", border: "1.5px solid #E8E3DE", borderRadius: "28px", fontSize: "14px", fontWeight: 600, fontFamily: "var(--font-roboto), sans-serif", cursor: "pointer" }}>
+                {quickBuyProduct ? "Cancelar" : "Volver al carrito"}
               </button>
             </div>
           </div>
@@ -4586,31 +4605,61 @@ function ProductModal({ product, wishlisted, onWishlist, onAddToCart, onClose, u
             )}
           </div>
 
-          {/* ── Botón pagar contra entrega ── */}
-          <button
-            onPointerDown={agotado ? undefined : createRipple}
-            onClick={() => { if (agotado) return; onBuyNow?.(product); onClose(); }}
-            disabled={agotado}
-            style={{
-              display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center",
-              width: "100%", padding: "16px 20px", borderRadius: "16px", border: "none",
-              background: agotado ? "#CBD5E1" : "linear-gradient(135deg, #16A34A, #15803D)",
-              color: "#fff", cursor: agotado ? "not-allowed" : "pointer", gap: "4px",
-              boxShadow: agotado ? "none" : "0 8px 24px rgba(22,163,74,0.35)",
-              transition: "transform 0.15s, box-shadow 0.15s",
-              position: "relative", overflow: "hidden",
-            }}
-            onMouseEnter={e => { e.currentTarget.style.transform = "translateY(-2px)"; e.currentTarget.style.boxShadow = "0 12px 28px rgba(22,163,74,0.45)"; }}
-            onMouseLeave={e => { e.currentTarget.style.transform = "translateY(0)"; e.currentTarget.style.boxShadow = "0 8px 24px rgba(22,163,74,0.35)"; }}
-          >
-            <span style={{ display: "flex", alignItems: "center", gap: "10px", fontFamily: "var(--font-roboto), sans-serif", fontSize: "17px", fontWeight: 800, letterSpacing: "-0.2px" }}>
-              <Truck size={22} strokeWidth={2.5} />
-              {agotado ? "Producto agotado" : "Pagar contra entrega"}
-            </span>
-            <span style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "12px", fontWeight: 400, opacity: 0.88 }}>
-              {agotado ? "Escríbenos por WhatsApp y te avisamos cuando llegue" : "Recíbelo en casa · paga al llegar"}
-            </span>
-          </button>
+          {/* ── Botones de compra: pagar en línea (principal) y contra entrega ── */}
+          {agotado ? (
+            <div style={{ width: "100%", padding: "16px 20px", borderRadius: "14px", background: "#E2E8F0", textAlign: "center", boxSizing: "border-box" }}>
+              <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "16px", fontWeight: 800, color: "#475569", margin: 0 }}>Producto agotado</p>
+              <p style={{ fontFamily: "var(--font-roboto), sans-serif", fontSize: "12px", color: "#64748B", margin: "4px 0 0" }}>Escríbenos por WhatsApp y te avisamos cuando llegue</p>
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              {WOMPI_LISTO && (
+                <button
+                  onPointerDown={createRipple}
+                  onClick={() => { onBuyNow?.(product, "online"); onClose(); }}
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center", gap: "10px",
+                    width: "100%", padding: "15px 20px", borderRadius: "14px", border: "none",
+                    background: CORAL, color: "#fff", cursor: "pointer",
+                    fontFamily: "var(--font-roboto), sans-serif",
+                    boxShadow: "0 6px 18px rgba(37,99,235,0.28)",
+                    transition: "transform 0.15s",
+                    position: "relative", overflow: "hidden",
+                  }}
+                  onMouseEnter={e => { e.currentTarget.style.transform = "translateY(-1px)"; }}
+                  onMouseLeave={e => { e.currentTarget.style.transform = "translateY(0)"; }}
+                >
+                  <span style={{ fontSize: "20px", lineHeight: 1 }}>💳</span>
+                  <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.25 }}>
+                    <span style={{ fontSize: "16px", fontWeight: 800 }}>Pagar en línea</span>
+                    <span style={{ fontSize: "11.5px", fontWeight: 500, opacity: 0.9 }}>Tarjeta · PSE · Nequi — pago seguro con Wompi</span>
+                  </span>
+                </button>
+              )}
+              <button
+                onPointerDown={createRipple}
+                onClick={() => { onBuyNow?.(product, "entrega"); onClose(); }}
+                style={{
+                  display: "flex", alignItems: "center", justifyContent: "center", gap: "10px",
+                  width: "100%", padding: WOMPI_LISTO ? "13px 20px" : "15px 20px", borderRadius: "14px",
+                  border: WOMPI_LISTO ? "1.5px solid #CBD5E1" : "none",
+                  background: WOMPI_LISTO ? "#fff" : CORAL,
+                  color: WOMPI_LISTO ? "#1A1A1A" : "#fff", cursor: "pointer",
+                  fontFamily: "var(--font-roboto), sans-serif",
+                  transition: "border-color 0.15s, background 0.15s",
+                  position: "relative", overflow: "hidden",
+                }}
+                onMouseEnter={e => { if (WOMPI_LISTO) { e.currentTarget.style.borderColor = "#94A3B8"; e.currentTarget.style.background = "#F8FAFC"; } }}
+                onMouseLeave={e => { if (WOMPI_LISTO) { e.currentTarget.style.borderColor = "#CBD5E1"; e.currentTarget.style.background = "#fff"; } }}
+              >
+                <Truck size={19} strokeWidth={2.2} color={WOMPI_LISTO ? "#475569" : "#fff"} />
+                <span style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", lineHeight: 1.25 }}>
+                  <span style={{ fontSize: "15px", fontWeight: 700 }}>Pagar contra entrega</span>
+                  <span style={{ fontSize: "11.5px", fontWeight: 400, color: WOMPI_LISTO ? "#64748B" : "rgba(255,255,255,0.9)" }}>Recíbelo en casa y paga al llegar</span>
+                </span>
+              </button>
+            </div>
+          )}
 
           {/* ── Tabs descripción / especificaciones / resumen ── */}
           <div>
@@ -6243,8 +6292,8 @@ export default function App({ zona = "tienda" }) {
             onDelete={handleDeleteProduct}
             onEdit={setEditingProduct}
             onToggleActive={handleToggleActive}
-            onBuyNow={(product) => {
-              setQuickBuyProduct(product);
+            onBuyNow={(product, metodo = "entrega") => {
+              setQuickBuyProduct({ ...product, metodoPago: metodo });
               setShowCart(true);
             }}
           />
