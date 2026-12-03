@@ -269,7 +269,7 @@ function PublishModal({ user, onClose, onPublished, defaultCategory = "hogar" })
         description: form.description,
         specifications: form.specifications || null,
         price:       Number(form.price),
-        old_price:   form.oldPrice ? Number(form.oldPrice) : null,
+        old_price:   form.badgeType === "descuento" && form.oldPrice ? Number(form.oldPrice) : null,
         stock:       Number(form.stock),
         category:    form.category,
         badge:       badge,
@@ -653,7 +653,7 @@ function EditModal({ product, user, onClose, onSaved }) {
           description: form.description,
           specifications: form.specifications || null,
           price,
-          old_price:   form.oldPrice ? Number(form.oldPrice) : null,
+          old_price:   form.badgeType === "descuento" && form.oldPrice ? Number(form.oldPrice) : null,
           stock,
           category:    form.category,
           badge,
@@ -5645,14 +5645,19 @@ export default function App({ zona = "tienda" }) {
   };
 
   const handleDeleteProduct = async (productId) => {
-    const { error } = await supabase
+    const { data, error } = await supabase
       .from("products")
       .delete()
-      .eq("id", productId);
-    if (!error) {
-      setSelectedProduct(null);
-      fetchProducts();
+      .eq("id", productId)
+      .select("id");
+    // Con RLS, un borrado sin permiso no da error: devuelve 0 filas.
+    if (error || !data?.length) {
+      window.alert("No se pudo eliminar el producto" + (error ? ": " + error.message : " (sin permiso o ya no existe).") + " Inténtalo de nuevo.");
+      return false;
     }
+    setSelectedProduct(null);
+    fetchProducts();
+    return true;
   };
 
   const handleDuplicate = async (product) => {
