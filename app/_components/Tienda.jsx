@@ -5185,8 +5185,17 @@ function OrderHistory({ onClose }) {
   }, []);
 
   const fmt2 = n => new Intl.NumberFormat("es-CO", { style: "currency", currency: "COP", maximumFractionDigits: 0 }).format(n);
-  const statusColor = { pending: "#F59E0B", completed: "#16A34A", failed: "#EF4444" };
-  const statusLabel = { pending: "Pendiente", completed: "Completado", failed: "Fallido" };
+  // Estados que escribe /api/checkout/verify (paid, declined…) más los antiguos.
+  const statusColor = {
+    pending: "#F59E0B", paid: "#16A34A", completed: "#16A34A",
+    declined: "#EF4444", voided: "#64748B", error: "#EF4444", failed: "#EF4444",
+    revisar: "#EA580C",
+  };
+  const statusLabel = {
+    pending: "Pendiente de pago", paid: "Pagado", completed: "Completado",
+    declined: "Rechazado", voided: "Anulado", error: "Error en el pago", failed: "Fallido",
+    revisar: "⚠ Por revisar",
+  };
 
   return (
     <>
@@ -5213,7 +5222,7 @@ function OrderHistory({ onClose }) {
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap", marginBottom: "4px" }}>
                       <span style={{ fontFamily: F_UI, fontSize: "12px", fontWeight: 700, color: "#1A1A1A", fontVariantNumeric: "tabular-nums" }}>{o.reference ?? "—"}</span>
-                      {o.status && <span style={{ fontSize: "10px", fontWeight: 700, background: statusColor[o.status] + "20", color: statusColor[o.status], borderRadius: "8px", padding: "2px 7px" }}>{statusLabel[o.status] ?? o.status}</span>}
+                      {o.status && <span style={{ fontSize: "10px", fontWeight: 700, background: (statusColor[o.status] ?? "#64748B") + "20", color: statusColor[o.status] ?? "#64748B", borderRadius: "8px", padding: "2px 7px" }}>{statusLabel[o.status] ?? o.status}</span>}
                       <span style={{ fontFamily: F_UI, fontSize: "11px", color: "#9B948E" }}>{date}</span>
                     </div>
                     <p style={{ fontFamily: F_UI, fontSize: "12px", color: "#6B6560", margin: 0 }}>
